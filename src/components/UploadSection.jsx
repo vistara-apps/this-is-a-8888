@@ -1,24 +1,22 @@
 import React, { useState } from 'react';
-import { Upload, FileText, AlertCircle, Loader, Dna, ShoppingCart } from 'lucide-react';
+import { Upload, FileText, AlertCircle, Loader, Dna, ShoppingCart, LogIn } from 'lucide-react';
 import { usePaymentContext } from '../hooks/usePaymentContext';
+import { useAuth } from '../hooks/useAuth';
 import { analyzeGeneticData } from '../services/geneticAnalysis';
+import { validateFastaFile, validateFastaContent } from '../utils/validation';
+import { ProgressLoader } from '../components/LoadingIndicator';
+import CreditPurchase from './CreditPurchase';
 
-const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
+const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits, userId }) => {
   const [selectedFile, setSelectedFile] = useState(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
   const [showPayment, setShowPayment] = useState(false);
+  const [showLoginPrompt, setShowLoginPrompt] = useState(false);
+  
   const { createSession } = usePaymentContext();
-
-  const validateFASTAFile = (file) => {
-    if (!file.name.toLowerCase().endsWith('.fasta') && !file.name.toLowerCase().endsWith('.fa')) {
-      throw new Error('Please upload a valid FASTA file (.fasta or .fa extension)');
-    }
-    if (file.size > 10 * 1024 * 1024) { // 10MB limit
-      throw new Error('File size must be less than 10MB');
-    }
-  };
+  const { user } = useAuth();
 
   const handleFileSelect = (event) => {
     const file = event.target.files[0];
@@ -27,7 +25,10 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
     if (!file) return;
 
     try {
-      validateFASTAFile(file);
+      const validation = validateFastaFile(file);
+      if (!validation.isValid) {
+        throw new Error(validation.error);
+      }
       setSelectedFile(file);
     } catch (err) {
       setError(err.message);
@@ -42,7 +43,11 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
     }
 
     if (userCredits <= 0) {
-      setShowPayment(true);
+      if (user) {
+        setShowPayment(true);
+      } else {
+        setShowLoginPrompt(true);
+      }
       return;
     }
 
@@ -62,7 +67,7 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
         });
       }, 500);
 
-      const results = await analyzeGeneticData(selectedFile);
+      const results = await analyzeGeneticData(selectedFile, userId);
       
       clearInterval(progressInterval);
       setProgress(100);
@@ -83,39 +88,54 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
 
   const handleBuyCredits = async () => {
     try {
-      await createSession();
-      onAddCredits(5); // Add 5 credits after payment
-      setShowPayment(false);
+      const result = await createSession();
+      if (result.success) {
+        onAddCredits(result.credits || 5);
+        setShowPayment(false);
+      } else {
+        setError(result.error || 'Payment failed. Please try again.');
+      }
     } catch (err) {
-      setError('Payment failed. Please try again.');
+      setError(err.message || 'Payment failed. Please try again.');
     }
   };
 
   if (showPayment) {
+    return <CreditPurchase onClose={() => setShowPayment(false)} />;
+  }
+
+  if (showLoginPrompt) {
     return (
       <div className="max-w-2xl mx-auto">
         <div className="glass-card p-8 rounded-xl text-center">
-          <ShoppingCart className="w-16 h-16 text-purple-400 mx-auto mb-6" />
-          <h2 className="text-2xl font-bold text-white mb-4">Purchase Additional Credits</h2>
+          <LogIn className="w-16 h-16 text-purple-400 mx-auto mb-6" />
+          <h2 className="text-2xl font-bold text-white mb-4">Sign In Required</h2>
           <p className="text-white/70 mb-6">
-            You've used all your free scans. Purchase more credits to continue analyzing your genetic data.
+            You need to sign in to purchase and manage credits for genetic analysis.
           </p>
           
           <div className="bg-white/10 p-6 rounded-lg mb-6">
-            <div className="text-3xl font-bold text-white mb-2">$0.001</div>
-            <div className="text-white/70">5 Additional Scans</div>
+            <p className="text-white mb-2">
+              Sign in to access:
+            </p>
+            <ul className="text-white/70 text-left list-disc pl-6 space-y-2">
+              <li>Free analysis credits for new users</li>
+              <li>Ability to purchase additional credits</li>
+              <li>Save and access your analysis history</li>
+              <li>Personalized genetic insights</li>
+            </ul>
           </div>
 
           <div className="flex space-x-4 justify-center">
             <button
-              onClick={handleBuyCredits}
+              onClick={() => window.location.href = '#login'}
               className="bg-gradient-to-r from-cyan-500 to-purple-500 hover:from-cyan-600 hover:to-purple-600 
                        text-white px-8 py-3 rounded-lg font-semibold transition-all duration-300"
             >
-              Purchase Credits
+              Sign In
             </button>
             <button
-              onClick={() => setShowPayment(false)}
+              onClick={() => setShowLoginPrompt(false)}
               className="bg-white/10 hover:bg-white/20 text-white px-8 py-3 rounded-lg 
                        font-semibold transition-all duration-300"
             >
@@ -143,7 +163,7 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
             <div className="border-2 border-dashed border-white/30 rounded-xl p-12 text-center hover:border-white/50 transition-colors">
               <input
                 type="file"
-                accept=".fasta,.fa"
+                accept=".fasta,.fa,.fna,.ffn,.faa,.frn"
                 onChange={handleFileSelect}
                 className="hidden"
                 id="fasta-upload"
@@ -154,7 +174,7 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
                   Choose FASTA file
                 </h3>
                 <p className="text-white/60">
-                  Upload your genetic data file (.fasta or .fa format)
+                  Upload your genetic data file (.fasta, .fa, .fna, etc.)
                 </p>
               </label>
             </div>
@@ -194,28 +214,28 @@ const UploadSection = ({ onAnalysisComplete, userCredits, onAddCredits }) => {
 
             <div className="text-center text-white/60 text-sm">
               {userCredits > 0 ? (
-                `${userCredits} free analysis remaining`
+                `${userCredits} analysis credits remaining`
               ) : (
                 'Purchase credits to continue analyzing'
               )}
             </div>
+            
+            {userCredits <= 1 && user && (
+              <div className="text-center">
+                <button
+                  onClick={() => setShowPayment(true)}
+                  className="text-cyan-400 hover:text-cyan-300 font-medium"
+                >
+                  Purchase more credits
+                </button>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="text-center space-y-6">
-            <Loader className="w-16 h-16 text-cyan-400 mx-auto animate-spin" />
-            <h3 className="text-2xl font-semibold text-white">Analyzing Your Genetic Data</h3>
-            <p className="text-white/70">
-              Scanning for genetic patterns and SNPs...
-            </p>
-            
-            <div className="w-full bg-white/20 rounded-full h-3">
-              <div 
-                className="bg-gradient-to-r from-cyan-500 to-purple-500 h-3 rounded-full transition-all duration-500"
-                style={{ width: `${progress}%` }}
-              />
-            </div>
-            <p className="text-white/60">{progress}% complete</p>
-          </div>
+          <ProgressLoader 
+            progress={progress} 
+            message="Analyzing Your Genetic Data" 
+          />
         )}
       </div>
 
